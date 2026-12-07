@@ -1,0 +1,68 @@
+name: Build image
+
+# A push or a manual run always builds. The weekly run builds only when the
+# .NET runtime image changed since the last build: the Server updates itself,
+# so the image changes only for its runtime (docs/adr/0001).
+on:
+  push:
+    branches: [main]
+    paths: [Dockerfile, THIRD-PARTY-NOTICES.md, .github/workflows/build.yml]
+  schedule:
+    - cron: "0 3 * * 0" # Sundays at 03:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency: build-image
+
+env:
+  BASE_IMAGE: mcr.microsoft.com/dotnet/aspnet:10.0
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Compare the base image with the last build
+        id: base
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/altaserver"
+          digest=$(docker buildx imagetools inspect "$BASE_IMAGE" --format '{{json .Manifest}}' | jq -r .digest)
+          built=$(docker buildx imagetools inspect "$image:latest" --raw 2>/dev/null \
+            | jq -r '.annotations["org.opencontainers.image.base.digest"] // empty' || true)
+          echo "Base $BASE_IMAGE@$digest, last build on ${built:-nothing}"
+          build=true
+          if [ "$GITHUB_EVENT_NAME" = schedule ] && [ "$digest" = "$built" ]; then build=false; fi
+          {
+            echo "image=$image"
+            echo "digest=$digest"
+            echo "date=$(date -u +%Y%m%d)"
+            echo "build=$build"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build and push
+        if: steps.base.outputs.build == 'true'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          pull: true
+          push: true
+          build-args: BASE_IMAGE=${{ env.BASE_IMAGE }}@${{ steps.base.outputs.digest }}
+          tags: |
+            ${{ steps.base.outputs.image }}:latest
+            ${{ steps.base.outputs.image }}:${{ steps.base.outputs.date }}
+          annotations: |
+            index:org.opencontainers.image.base.name=${{ env.BASE_IMAGE }}
+            index:org.opencontainers.image.base.digest=${{ steps.base.outputs.digest }}

@@ -1,0 +1,20 @@
+# Portainer stack "altaserver". See README.md for the folder and the user.
+services:
+  altaserver:
+    image: ghcr.io/martinskuta/altaserver:latest
+    container_name: altaserver
+    restart: unless-stopped
+    # The UID:GID of the DSM user that owns the data folder: `id <user>` over SSH.
+    user: "1026:100"
+    ports:
+      - "2586:2586"
+    volumes:
+      - /volume1/docker/altaserver/data:/data
+    command:
+      - "--urls"
+      - "https://0.0.0.0:2586"
+      - "--own-certificate"
+    # The Server copies its database and stops cleanly on SIGTERM.
+    stop_grace_period: 30s
+    labels:
+      - "com.centurylinklabs.watchtower.enable=true"
